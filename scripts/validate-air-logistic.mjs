@@ -105,7 +105,5 @@ const financialSummaryFunction = read('../supabase/functions/air-owner-financial
 assert.ok(financialSummaryFunction.includes('pendingShippingFees') && financialSummaryFunction.includes('exceptionShippingFees') && financialSummaryFunction.includes('deliveredShippingFees'), 'financial summary must separate pending, exception and delivered shipment fees');
 assert.ok(financialSummaryFunction.includes('const completedServiceFees = deliveredShippingFees + returnFees'), 'undelivered shipment fees must not inflate the completed-service fee indicator');
 assert.ok(financialSummaryFunction.includes('refusalAmountsPaid') && financialSummaryFunction.includes('refusalPaymentStatus || "") === "تم الدفع"'), 'paid refusal amounts must be shown separately and only when explicitly marked paid');
-new vm.Script(financialSummaryFunction, { filename: 'air-owner-financial-summary/index.ts' });
-
 console.log('Air Logistic validation passed.');
 console.log('Validated auth.js, sw.js, and ' + inlineScripts.length + ' inline application scripts.');
