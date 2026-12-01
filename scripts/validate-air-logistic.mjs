@@ -107,6 +107,8 @@ assert.ok(financialSummaryFunction.includes('const completedServiceFees = delive
 assert.ok(financialSummaryFunction.includes('refusalAmountsPaid') && financialSummaryFunction.includes('refusalPaymentStatus || "") === "تم الدفع"'), 'paid refusal amounts must be shown separately and only when explicitly marked paid');
 
 assert.ok(financialSummaryFunction.includes("const FINANCIAL_PAGE_SIZE = 1000") && financialSummaryFunction.includes("const FINANCIAL_MAX_RECORDS = 50000"), "financial summary must use bounded pages and a documented safety cap");
+assert.ok(html.indexOf("let scannerStream=null, scannerTimer=null") < html.indexOf("document.querySelectorAll('#nav button').forEach"), 'scanner timer must initialize before navigation handlers can call stopMobileScanner');
+assert.ok(sw.includes('const CACHE_NAME = "air-logistic-pwa-v46"'), 'service worker cache must refresh installed clients after the scanner fix');
 assert.ok(financialSummaryFunction.includes('.order("created_at", { ascending: true })') && financialSummaryFunction.includes('.order("id", { ascending: true })') && financialSummaryFunction.includes(".range(from, to)"), "financial pages must use deterministic ordering and inclusive range pagination");
 assert.ok(financialSummaryFunction.includes(".range(FINANCIAL_MAX_RECORDS, FINANCIAL_MAX_RECORDS)") && financialSummaryFunction.includes("FINANCIAL_RECORD_LIMIT_REACHED"), "financial summary must reject an over-cap dataset instead of returning partial totals");
 assert.ok(!financialSummaryFunction.includes(".limit(20000)") && financialSummaryFunction.includes("recordsRead: rows.length") && financialSummaryFunction.includes("complete: true"), "financial coverage must no longer silently stop at 20,000 rows and must disclose completeness");
