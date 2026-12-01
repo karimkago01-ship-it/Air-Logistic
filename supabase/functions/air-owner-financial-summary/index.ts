@@ -8,13 +8,26 @@ const OWNER_PUBLISHABLE_KEY = "sb_publishable_-WoB_agEAKTo3YmX9RfjOw_9cKN_fr7";
 const OWNER_CONSOLE_USER_ID = "dab35ee3-372a-40ac-8d2b-a895ade6986d";
 const AIR_OWNER_USER_ID = "0e7fe9b5-bc54-403b-9884-ad1facf5efe0";
 const SETTING_KEY = "air_logistic_financial_integration";
+const PRODUCTION_OWNER_ORIGIN = "https://abo-rizq-owner-console.pages.dev";
 const ALLOWED_ORIGINS = new Set([
-  "https://abo-rizq-owner-console.pages.dev",
+  PRODUCTION_OWNER_ORIGIN,
   "https://aborizqcreative-hash.github.io"
 ]);
+const isAllowedOrigin = (origin: string | null) => {
+  if (!origin) return true;
+  try {
+    const parsed = new URL(origin);
+    return parsed.protocol === "https:" && (
+      ALLOWED_ORIGINS.has(origin) ||
+      parsed.hostname.endsWith(".abo-rizq-owner-console.pages.dev")
+    );
+  } catch {
+    return false;
+  }
+};
 
 const cors = (origin: string | null) => ({
-  "Access-Control-Allow-Origin": origin && ALLOWED_ORIGINS.has(origin) ? origin : "https://abo-rizq-owner-console.pages.dev",
+  "Access-Control-Allow-Origin": isAllowedOrigin(origin) ? (origin || PRODUCTION_OWNER_ORIGIN) : PRODUCTION_OWNER_ORIGIN,
   "Access-Control-Allow-Headers": "authorization, apikey, content-type",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
   "Vary": "Origin",
@@ -107,11 +120,53 @@ function summarize(rows: Array<{ collection: string; data: Record<string, unknow
   };
 }
 
+const FINANCIAL_PAGE_SIZE = 1000;
+const FINANCIAL_MAX_RECORDS = 50000;
+const FINANCIAL_COLLECTIONS = ["shipments", "expenses", "remits", "ledger", "settlements"];
+
+async function readFinancialRecords(admin: ReturnType<typeof createClient>, workspaceId: string) {
+  const rows: Array<{ id: string; collection: string; data: Record<string, unknown>; created_at: string }> = [];
+
+  for (let from = 0; from < FINANCIAL_MAX_RECORDS; from += FINANCIAL_PAGE_SIZE) {
+    const to = Math.min(from + FINANCIAL_PAGE_SIZE, FINANCIAL_MAX_RECORDS) - 1;
+    const expectedPageLength = to - from + 1;
+    const { data, error } = await admin
+      .from("app_records")
+      .select("id,collection,data,created_at")
+      .eq("workspace_id", workspaceId)
+      .in("collection", FINANCIAL_COLLECTIONS)
+      .order("created_at", { ascending: true })
+      .order("id", { ascending: true })
+      .range(from, to);
+
+    if (error) return { rows: [], error, tooMany: false };
+    const page = data || [];
+    rows.push(...page);
+    if (page.length < expectedPageLength) {
+      return { rows, error: null, tooMany: false };
+    }
+  }
+
+  // A one-row look-ahead prevents silently presenting a capped dataset as complete.
+  const { data: lookAhead, error: lookAheadError } = await admin
+    .from("app_records")
+    .select("id")
+    .eq("workspace_id", workspaceId)
+    .in("collection", FINANCIAL_COLLECTIONS)
+    .order("created_at", { ascending: true })
+    .order("id", { ascending: true })
+    .range(FINANCIAL_MAX_RECORDS, FINANCIAL_MAX_RECORDS);
+
+  if (lookAheadError) return { rows: [], error: lookAheadError, tooMany: false };
+  if ((lookAhead || []).length > 0) return { rows: [], error: null, tooMany: true };
+  return { rows, error: null, tooMany: false };
+}
+
 Deno.serve(async (req: Request) => {
   const origin = req.headers.get("origin");
   if (req.method === "OPTIONS") return new Response("ok", { status: 204, headers: cors(origin) });
   if (req.method !== "POST") return reply({ error: "Method not allowed" }, 405, origin);
-  if (origin && !ALLOWED_ORIGINS.has(origin)) return reply({ error: "Origin not allowed" }, 403, origin);
+  if (!isAllowedOrigin(origin)) return reply({ error: "Origin not allowed" }, 403, origin);
   if (!AIR_URL || !AIR_SERVICE_KEY) return reply({ error: "Air service unavailable" }, 500, origin);
 
   const authorization = req.headers.get("authorization") || "";
@@ -157,15 +212,21 @@ Deno.serve(async (req: Request) => {
   if (profileError || !airOwner || airOwner.role !== "admin" || airOwner.active !== true) {
     return reply({ error: "Air Logistic owner account is not active" }, 403, origin);
   }
-  const { data: records, error: recordsError } = await admin
-    .from("app_records")
-    .select("collection,data,created_at")
-    .eq("workspace_id", airOwner.workspace_id)
-    .in("collection", ["shipments", "expenses", "remits", "ledger", "settlements"])
-    .limit(20000);
-  if (recordsError) return reply({ error: "Could not read financial summary" }, 502, origin);
+  const recordsResult = await readFinancialRecords(admin, airOwner.workspace_id);
+  if (recordsResult.error) {
+    console.error("air financial record pagination failed", { code: "FINANCIAL_RECORD_READ_FAILED" });
+    return reply({ error: "Could not read the complete financial dataset", code: "FINANCIAL_RECORD_READ_FAILED" }, 502, origin);
+  }
+  if (recordsResult.tooMany) {
+    return reply({
+      error: "The financial dataset exceeds the safe aggregation limit. No partial totals were returned.",
+      code: "FINANCIAL_RECORD_LIMIT_REACHED",
+      maximum_records: FINANCIAL_MAX_RECORDS
+    }, 503, origin);
+  }
 
-  const rows = (records || []).map((r: any) => ({
+  const records = recordsResult.rows;
+  const rows = records.map((r: any) => ({
     collection: String(r.collection || ""),
     data: r.data && typeof r.data === "object" && !Array.isArray(r.data) ? r.data : {},
     created_at: r.created_at
@@ -178,6 +239,9 @@ Deno.serve(async (req: Request) => {
     lifetime: summarize(rows),
     currentMonth: summarize(rows, monthStart()),
     coverage: {
+      complete: true,
+      recordsRead: rows.length,
+      maximumRecords: FINANCIAL_MAX_RECORDS,
       shipmentRecords: rows.filter(r => r.collection === "shipments").length,
       expenseRecords: rows.filter(r => r.collection === "expenses").length,
       ledgerRecords: rows.filter(r => r.collection === "ledger").length,
