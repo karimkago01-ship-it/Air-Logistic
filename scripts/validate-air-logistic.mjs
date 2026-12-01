@@ -105,5 +105,12 @@ const financialSummaryFunction = read('../supabase/functions/air-owner-financial
 assert.ok(financialSummaryFunction.includes('pendingShippingFees') && financialSummaryFunction.includes('exceptionShippingFees') && financialSummaryFunction.includes('deliveredShippingFees'), 'financial summary must separate pending, exception and delivered shipment fees');
 assert.ok(financialSummaryFunction.includes('const completedServiceFees = deliveredShippingFees + returnFees'), 'undelivered shipment fees must not inflate the completed-service fee indicator');
 assert.ok(financialSummaryFunction.includes('refusalAmountsPaid') && financialSummaryFunction.includes('refusalPaymentStatus || "") === "تم الدفع"'), 'paid refusal amounts must be shown separately and only when explicitly marked paid');
+
+assert.ok(financialSummaryFunction.includes("const FINANCIAL_PAGE_SIZE = 1000") && financialSummaryFunction.includes("const FINANCIAL_MAX_RECORDS = 50000"), "financial summary must use bounded pages and a documented safety cap");
+assert.ok(financialSummaryFunction.includes('.order("created_at", { ascending: true })') && financialSummaryFunction.includes('.order("id", { ascending: true })') && financialSummaryFunction.includes(".range(from, to)"), "financial pages must use deterministic ordering and inclusive range pagination");
+assert.ok(financialSummaryFunction.includes(".range(FINANCIAL_MAX_RECORDS, FINANCIAL_MAX_RECORDS)") && financialSummaryFunction.includes("FINANCIAL_RECORD_LIMIT_REACHED"), "financial summary must reject an over-cap dataset instead of returning partial totals");
+assert.ok(!financialSummaryFunction.includes(".limit(20000)") && financialSummaryFunction.includes("recordsRead: rows.length") && financialSummaryFunction.includes("complete: true"), "financial coverage must no longer silently stop at 20,000 rows and must disclose completeness");
+assert.ok(financialSummaryFunction.includes("parsed.hostname.endsWith(\".abo-rizq-owner-console.pages.dev\")") && financialSummaryFunction.includes("if (!isAllowedOrigin(origin))"), "the owner-only financial endpoint must allow HTTPS Cloudflare preview origins for validated preview builds");
+
 console.log('Air Logistic validation passed.');
 console.log('Validated auth.js, sw.js, and ' + inlineScripts.length + ' inline application scripts.');
