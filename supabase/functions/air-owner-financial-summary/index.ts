@@ -125,8 +125,15 @@ Deno.serve(async (req: Request) => {
   const { data: userData, error: userError } = await ownerClient.auth.getUser(ownerJwt);
   const user = userData?.user;
   if (userError || !user || user.id !== OWNER_CONSOLE_USER_ID) return reply({ error: "Owner identity rejected" }, 403, origin);
-  // MFA and active-session assurance are enforced below by the protected
-  // ar_control_settings read, whose RLS requires JWT aal2 and an active owner session.
+  const { data: sessionGate, error: sessionGateError } =
+    await ownerClient.rpc("ar_verify_owner_operational_session");
+  if (sessionGateError || sessionGate?.authorized !== true) {
+    return reply({
+      error: "Owner AAL2 session verification failed",
+      code: "OWNER_SESSION_GATE_FAILED",
+      checks: sessionGate || null
+    }, 403, origin);
+  }
   const { data: ownerSnapshot, error: snapshotError } = await ownerClient.rpc("ar_owner_console_snapshot");
   if (snapshotError ||
       ownerSnapshot?.owner?.authenticated !== true ||
@@ -135,13 +142,8 @@ Deno.serve(async (req: Request) => {
     return reply({ error: "Owner authorization failed" }, 403, origin);
   }
 
-  const { data: consent, error: consentError } = await ownerClient
-    .from("ar_control_settings")
-    .select("setting_value")
-    .eq("setting_key", SETTING_KEY)
-    .maybeSingle();
-  if (consentError || consent?.setting_value?.enabled !== true) {
-    return reply({ error: "Owner has not enabled this integration" }, 403, origin);
+  if (sessionGate?.air_logistic_approved !== true) {
+    return reply({ error: "Owner has not enabled this integration", code: "OWNER_APPROVAL_REQUIRED" }, 403, origin);
   }
 
   const admin = createClient(AIR_URL, AIR_SERVICE_KEY, {
