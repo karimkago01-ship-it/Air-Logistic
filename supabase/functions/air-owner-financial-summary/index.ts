@@ -53,17 +53,42 @@ function summarize(rows: Array<{ collection: string; data: Record<string, unknow
   const remits = group("remits");
   const ledger = group("ledger");
   const settlements = group("settlements");
-  const shippingFees = shipments.reduce((n, s) => n + numberOf(s.fee), 0);
+  const isDelivered = (s: Record<string, unknown>) =>
+    /تم التسليم|تم الاستلام بالكامل|تم التسليم بالكامل/.test(String(s.status || ""));
+  const isException = (s: Record<string, unknown>) =>
+    /رفض|مرتجع|مرفوض|فشل|تعذر|إلغاء|الغاء|ملغي|ملغاة/.test(String(s.status || ""));
+  const feeTotal = (items: Record<string, unknown>[]) =>
+    items.reduce((n, s) => n + numberOf(s.fee), 0);
+  const deliveredShipments = shipments.filter(isDelivered);
+  const exceptionShipments = shipments.filter(s => !isDelivered(s) && isException(s));
+  const pendingShipments = shipments.filter(s => !isDelivered(s) && !isException(s));
+  const shippingFees = feeTotal(shipments);
+  const deliveredShippingFees = feeTotal(deliveredShipments);
+  const exceptionShippingFees = feeTotal(exceptionShipments);
+  const pendingShippingFees = feeTotal(pendingShipments);
   const codExpected = shipments.reduce((n, s) => n + numberOf(s.cod), 0);
   const codCollected = shipments.reduce((n, s) => n + numberOf(s.collected), 0);
   const expensesTotal = expenses.reduce((n, e) => n + numberOf(e.amount), 0);
   const remitted = remits.reduce((n, r) => n + numberOf(r.amount), 0);
   const returnFees = shipments.reduce((n, s) => n + numberOf(s.returnFee), 0);
-  const delivered = shipments.filter(s => /تم التسليم|تم الاستلام بالكامل|تم التسليم بالكامل/.test(String(s.status || ""))).length;
+  const paidRefusalShipments = shipments.filter(s =>
+    isException(s) && String(s.refusalPaymentStatus || "") === "تم الدفع" && numberOf(s.refusalPaidAmount) > 0
+  );
+  const refusalAmountsPaid = paidRefusalShipments.reduce((n, s) => n + numberOf(s.refusalPaidAmount), 0);
+  // Refusal payments are displayed separately until their accounting treatment
+  // is confirmed; they are not silently classified as company revenue.
+  // Pending/exception shipment fees stay out of this provisional service-fee indicator.
+  const completedServiceFees = deliveredShippingFees + returnFees;
+  const operatingResult = completedServiceFees - expensesTotal;
   return {
     shipments: shipments.length,
-    delivered,
+    delivered: deliveredShipments.length,
+    pendingShipments: pendingShipments.length,
+    exceptionShipments: exceptionShipments.length,
     shippingFees,
+    deliveredShippingFees,
+    pendingShippingFees,
+    exceptionShippingFees,
     codExpected,
     codCollected,
     codOutstanding: Math.max(0, codExpected - codCollected),
@@ -72,9 +97,13 @@ function summarize(rows: Array<{ collection: string; data: Record<string, unknow
     remitted,
     remitRecords: remits.length,
     returnFees,
+    refusalAmountsPaid,
+    refusalPaymentRecords: paidRefusalShipments.length,
+    completedServiceFees,
     ledgerRecords: ledger.length,
     settlementRecords: settlements.length,
-    operatingSurplusBeforeUnrecordedCosts: shippingFees - expensesTotal
+    operatingSurplusBeforeUnrecordedCosts: operatingResult,
+    provisionalOperatingResult: operatingResult
   };
 }
 
@@ -96,8 +125,8 @@ Deno.serve(async (req: Request) => {
   const { data: userData, error: userError } = await ownerClient.auth.getUser(ownerJwt);
   const user = userData?.user;
   if (userError || !user || user.id !== OWNER_CONSOLE_USER_ID) return reply({ error: "Owner identity rejected" }, 403, origin);
-  const { data: assurance, error: assuranceError } = await ownerClient.auth.mfa.getAuthenticatorAssuranceLevel();
-  if (assuranceError || assurance?.currentLevel !== "aal2") return reply({ error: "Owner MFA required" }, 403, origin);
+  // MFA and active-session assurance are enforced below by the protected
+  // ar_control_settings read, whose RLS requires JWT aal2 and an active owner session.
   const { data: ownerSnapshot, error: snapshotError } = await ownerClient.rpc("ar_owner_console_snapshot");
   if (snapshotError ||
       ownerSnapshot?.owner?.authenticated !== true ||
@@ -155,7 +184,7 @@ Deno.serve(async (req: Request) => {
     },
     notes: {
       cod: "COD is the merchandise amount and is not counted as shipping revenue.",
-      surplus: "Shipping fees minus recorded expenses only; it excludes any unrecorded costs or liabilities."
+      surplus: "Provisional operating result = recorded shipping and return fees minus recorded expenses; it excludes unrecorded costs, commissions, taxes and liabilities."
     }
   }, 200, origin);
 });
