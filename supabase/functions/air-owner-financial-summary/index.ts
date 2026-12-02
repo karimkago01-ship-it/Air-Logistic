@@ -15,6 +15,10 @@ const ALLOWED_ORIGINS = new Set([
 ]);
 const isAllowedOrigin = (origin: string | null) => {
   if (!origin) return true;
+  // Installed PWAs and sandboxed contexts can use the opaque Origin value "null".
+  // This handles CORS only; the request still requires the verified HQ owner JWT,
+  // active AAL2 session, and explicit Air Logistic read-only approval below.
+  if (origin === "null") return true;
   try {
     const parsed = new URL(origin);
     return parsed.protocol === "https:" && (
