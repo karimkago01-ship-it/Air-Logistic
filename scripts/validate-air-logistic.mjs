@@ -116,3 +116,13 @@ assert.ok(financialSummaryFunction.includes("parsed.hostname.endsWith(\".abo-riz
 
 console.log('Air Logistic validation passed.');
 console.log('Validated auth.js, sw.js, and ' + inlineScripts.length + ' inline application scripts.');
+
+
+// Server-side push broadcast safety invariants.
+assert.ok(pushFunction.includes('body.event_kind !== "chat_image"'), 'workspace-wide pushes must accept only the fixed chat-image event');
+assert.ok(pushFunction.includes('.from("activity_log")') && pushFunction.includes('action: "push_broadcast"'), 'broadcast attempts must be audited');
+assert.ok(pushFunction.includes('.gte("created_at", windowStart)') && pushFunction.includes('(recentBroadcasts || 0) > 3'), 'broadcasts must use a database-backed per-user rate limit');
+assert.ok(!pushFunction.includes('body.actions'), 'callers must not inject arbitrary workspace-wide push copy');
+assert.ok(pushFunction.includes('body.exclude_user_id === userData.user.id'), 'the sender exclusion must be retained for chat-image pushes');
+assert.ok(auth.includes("event_kind:'chat_image'") && !auth.includes("actions:[String(p.full_name"), 'the client must emit the fixed chat-image event without arbitrary push text');
+assert.ok(html.includes('متاح لمالك النظام فقط، وسيصل إلى جميع الحسابات النشطة في الفرع.'), 'announcement UI must match the owner-only permission check');
