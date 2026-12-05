@@ -153,42 +153,64 @@ Deno.serve(async req => {
     return reply({ test: true, ...result }, result.sent === 1 ? 200 : 502);
   }
 
-  // Any active employee may announce a privacy-safe system event to active workspace devices.
-  // No database schema or shipment records are changed by this broadcast.
+  // Only the fixed chat-image event may generate a workspace-wide push.
+  // The caller cannot supply arbitrary notification copy or recipient lists.
   if (body.broadcast_event === true) {
-    const actions = Array.isArray(body.actions)
-      ? body.actions.filter((x: unknown): x is string => typeof x === "string")
-          .map(x => x.replace(/\s+/g, " ").trim().slice(0, 90)).filter(Boolean).slice(0, 10)
-      : [];
+    if (body.event_kind !== "chat_image") {
+      return reply({ error: "Unsupported broadcast event" }, 400);
+    }
+
     const eventId = typeof body.event_id === "string" && /^[A-Za-z0-9._-]{1,80}$/.test(body.event_id)
       ? body.event_id : crypto.randomUUID();
-    const title = "تحديث جديد في Air Logistic";
-    const message = actions.length === 1
-      ? actions[0]
-      : actions.length > 1
-        ? `تم تنفيذ ${actions.length} تحديثات: ${actions.slice(0, 3).join("، ")}`
-        : "تم تحديث بيانات النظام.";
+
+    // Record each attempt in the existing append-only activity log.
+    // The service-role client is used only after the caller's JWT and active profile were verified.
+    const audit = await admin.from("activity_log").insert({
+      workspace_id: profile.workspace_id,
+      actor_id: userData.user.id,
+      action: "push_broadcast",
+      details: { kind: "chat_image", event_id: eventId }
+    });
+    if (audit.error) return reply({ error: "Could not record broadcast event" }, 500);
+
+    // Database-backed limit: at most 3 chat-image push attempts per account per 60 seconds.
+    // Fail closed if the rate-limit audit query cannot be verified.
+    const windowStart = new Date(Date.now() - 60_000).toISOString();
+    const { count: recentBroadcasts, error: rateError } = await admin.from("activity_log")
+      .select("id", { count: "exact", head: true })
+      .eq("workspace_id", profile.workspace_id)
+      .eq("actor_id", userData.user.id)
+      .eq("action", "push_broadcast")
+      .gte("created_at", windowStart);
+    if (rateError) return reply({ error: "Could not verify broadcast rate limit" }, 503);
+    if ((recentBroadcasts || 0) > 3) return reply({ error: "Broadcast rate limit reached" }, 429);
 
     const { data: activeProfiles, error: activeError } = await admin.from("profiles")
       .select("user_id").eq("workspace_id", profile.workspace_id).eq("active", true);
     if (activeError) return reply({ error: "Could not load active workspace accounts" }, 500);
     const activeIds = (activeProfiles || []).map(x => x.user_id);
-    if (!activeIds.length) return reply({ broadcast: true, sent: 0, failed: 0, devices: 0, recipients: 0 });
+    const excludedUserId = body.exclude_user_id === userData.user.id ? userData.user.id : null;
+    const recipientIds = excludedUserId ? activeIds.filter(id => id !== excludedUserId) : activeIds;
+    if (!recipientIds.length) return reply({ broadcast: true, sent: 0, failed: 0, devices: 0, recipients: 0 });
 
     const { data: subscriptions, error: subscriptionsError } = await admin.from("push_subscriptions")
       .select("id,user_id,endpoint,p256dh,auth_key")
-      .eq("workspace_id", profile.workspace_id).in("user_id", activeIds);
+      .eq("workspace_id", profile.workspace_id).in("user_id", recipientIds);
     if (subscriptionsError) return reply({ error: "Could not load device subscriptions" }, 500);
 
+    const message = `${String(profile.full_name || "عضو الفريق").slice(0, 80)} أرسل صورة في محادثة الفريق.`;
     let sent = 0, failed = 0;
     for (const sub of subscriptions || []) {
       const result = await sendToSubscription(admin, sub, {
-        title, body: message, url: "./", tag: "air-logistic-event-" + eventId
+        title: "تحديث جديد في Air Logistic",
+        body: message,
+        url: "./",
+        tag: "air-logistic-event-" + eventId
       });
       sent += result.sent;
       failed += result.failed;
     }
-    return reply({ broadcast: true, sent, failed, devices: subscriptions?.length || 0, recipients: activeIds.length });
+    return reply({ broadcast: true, sent, failed, devices: subscriptions?.length || 0, recipients: recipientIds.length });
   }
 
   // Preserve the inbox-announcement path. Managers/admins may send the rows they
