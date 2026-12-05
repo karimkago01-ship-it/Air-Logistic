@@ -1,0 +1,1 @@
+create index if not exists delivery_proofs_recorded_by_idx on public.delivery_proofs (recorded_by);
