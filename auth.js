@@ -952,7 +952,7 @@
     const ins=await client.from('chat_messages').insert({workspace_id:p.workspace_id,sender_id:p.user_id,room_key:'general',message:'[[AIR_IMAGE:'+path+']]'});
     if(ins.error){showAirChatPopup('تعذر إرسال الصورة','فشل نشر الصورة في المحادثة');return;}
     showAirChatPopup('تم إرسال الصورة','وصلت الصورة إلى الفريق');await window.renderAirChat();
-    try{await client.functions.invoke('air-logistic-push',{body:{broadcast_event:true,exclude_user_id:p.user_id,event_id:'chat-image-'+Date.now(),actions:[String(p.full_name||'عضو الفريق')+' أرسل صورة']}});}catch(_){}
+    try{await client.functions.invoke('air-logistic-push',{body:{broadcast_event:true,event_kind:'chat_image',exclude_user_id:p.user_id,event_id:'chat-image-'+Date.now()}});}catch(_){}
   };
   window.renderAirChat = async function() {
     const profile = window.currentProfile;
