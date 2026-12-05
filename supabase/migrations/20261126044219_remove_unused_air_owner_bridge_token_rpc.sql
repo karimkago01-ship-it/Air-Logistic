@@ -1,0 +1,1 @@
+drop function if exists public.air_owner_bridge_authorized(text);
