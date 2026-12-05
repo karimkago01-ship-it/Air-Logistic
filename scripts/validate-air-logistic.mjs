@@ -8,7 +8,7 @@ const dispatch = read('../dispatch.js');
 const html = read('../index.html');
 const sw = read('../sw.js');
 const diagnostics = read('../diagnostics.js');
-const diagnosticsMigration = read('../supabase/migrations/20261110113000_owner_only_app_diagnostics.sql');
+const diagnosticsMigration = read('../supabase/migrations/20261110051139_owner_only_app_diagnostics.sql');
 const auditMigration = read('../supabase/migrations/20261109051126_central_append_only_air_logistic_activity_audit.sql');
 const pushFunction = read('../supabase/functions/air-logistic-push/index.ts');
 
