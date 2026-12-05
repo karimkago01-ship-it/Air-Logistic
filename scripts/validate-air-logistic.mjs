@@ -8,7 +8,7 @@ const dispatch = read('../dispatch.js');
 const html = read('../index.html');
 const sw = read('../sw.js');
 const diagnostics = read('../diagnostics.js');
-const diagnosticsMigration = read('../supabase/migrations/20261110113000_owner_only_app_diagnostics.sql');
+const diagnosticsMigration = read('../supabase/migrations/20261110051139_owner_only_app_diagnostics.sql');
 const auditMigration = read('../supabase/migrations/20261109051126_central_append_only_air_logistic_activity_audit.sql');
 const pushFunction = read('../supabase/functions/air-logistic-push/index.ts');
 
@@ -108,7 +108,7 @@ assert.ok(financialSummaryFunction.includes('refusalAmountsPaid') && financialSu
 
 assert.ok(financialSummaryFunction.includes("const FINANCIAL_PAGE_SIZE = 1000") && financialSummaryFunction.includes("const FINANCIAL_MAX_RECORDS = 50000"), "financial summary must use bounded pages and a documented safety cap");
 assert.ok(html.indexOf("let scannerStream=null, scannerTimer=null") < html.indexOf("document.querySelectorAll('#nav button').forEach"), 'scanner timer must initialize before navigation handlers can call stopMobileScanner');
-assert.ok(sw.includes('const CACHE_NAME = "air-logistic-pwa-v46"'), 'service worker cache must refresh installed clients after the scanner fix');
+assert.ok(sw.includes('const CACHE_NAME = "air-logistic-pwa-v47"'), 'service worker cache must refresh installed clients after the scanner fix');
 assert.ok(financialSummaryFunction.includes('.order("created_at", { ascending: true })') && financialSummaryFunction.includes('.order("id", { ascending: true })') && financialSummaryFunction.includes(".range(from, to)"), "financial pages must use deterministic ordering and inclusive range pagination");
 assert.ok(financialSummaryFunction.includes(".range(FINANCIAL_MAX_RECORDS, FINANCIAL_MAX_RECORDS)") && financialSummaryFunction.includes("FINANCIAL_RECORD_LIMIT_REACHED"), "financial summary must reject an over-cap dataset instead of returning partial totals");
 assert.ok(!financialSummaryFunction.includes(".limit(20000)") && financialSummaryFunction.includes("recordsRead: rows.length") && financialSummaryFunction.includes("complete: true"), "financial coverage must no longer silently stop at 20,000 rows and must disclose completeness");
@@ -116,3 +116,13 @@ assert.ok(financialSummaryFunction.includes("parsed.hostname.endsWith(\".abo-riz
 
 console.log('Air Logistic validation passed.');
 console.log('Validated auth.js, sw.js, and ' + inlineScripts.length + ' inline application scripts.');
+
+
+// Server-side push broadcast safety invariants.
+assert.ok(pushFunction.includes('body.event_kind !== "chat_image"'), 'workspace-wide pushes must accept only the fixed chat-image event');
+assert.ok(pushFunction.includes('.from("activity_log")') && pushFunction.includes('action: "push_broadcast"'), 'broadcast attempts must be audited');
+assert.ok(pushFunction.includes('.gte("created_at", windowStart)') && pushFunction.includes('(recentBroadcasts || 0) > 3'), 'broadcasts must use a database-backed per-user rate limit');
+assert.ok(!pushFunction.includes('body.actions'), 'callers must not inject arbitrary workspace-wide push copy');
+assert.ok(pushFunction.includes('body.exclude_user_id === userData.user.id'), 'the sender exclusion must be retained for chat-image pushes');
+assert.ok(auth.includes("event_kind:'chat_image'") && !auth.includes("actions:[String(p.full_name"), 'the client must emit the fixed chat-image event without arbitrary push text');
+assert.ok(html.includes('متاح لمالك النظام فقط، وسيصل إلى جميع الحسابات النشطة في الفرع.'), 'announcement UI must match the owner-only permission check');

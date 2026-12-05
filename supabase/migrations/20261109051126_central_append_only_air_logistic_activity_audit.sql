@@ -39,7 +39,8 @@ begin
   end if;
 
   if v_actor_id is null or not exists (
-    select 1 from public.profiles p
+    select 1
+    from public.profiles p
     where p.user_id = v_actor_id
       and p.workspace_id = v_workspace_id
       and p.active = true
