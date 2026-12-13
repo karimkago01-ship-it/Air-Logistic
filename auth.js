@@ -23,11 +23,59 @@
   const keys = ['shipments','customers','drivers','vehicles','expenses','transfers','audit','imports','settlements','remits','roles','agents','priceRules','ledger'];
   // Delivery managers may synchronize operational records only.
   const employeeCollections = new Set(['shipments','customers','drivers','transfers']);
-  const oldSnapshot = (() => {
-    try { return JSON.parse(localStorage.getItem('air_logistic_full_v1') || 'null'); }
-    catch (_) { return null; }
-  })();
-  // Keep the previous local dataset until the administrator has migrated it successfully.
+  // Local data is partitioned by authenticated user AND role. Never read the legacy
+  // shared snapshot until the exact owner account has been verified by Supabase.
+  const CACHE_KEY_PREFIX = 'air_logistic_full_v2_';
+  const DELETE_QUEUE_KEY_PREFIX = 'air_logistic_cloud_delete_queue_v2_';
+  const LEGACY_SNAPSHOT_KEY = 'air_logistic_full_v1';
+  let oldSnapshot = null;
+  let oldSnapshotSourceKey = null;
+  let activeCacheKey = null;
+  let activeDeleteQueueKey = null;
+  let activeProfileScope = null;
+  let deleteQueue = [];
+
+  function accountStorageKey(prefix, profile) {
+    return prefix + encodeURIComponent(String(profile.user_id)) + '_' + encodeURIComponent(String(profile.role));
+  }
+  function readLocalJSON(key, fallback = null) {
+    try {
+      const value = localStorage.getItem(key);
+      return value ? JSON.parse(value) : fallback;
+    } catch (_) { return fallback; }
+  }
+  function activateLocalScope(profile) {
+    activeCacheKey = accountStorageKey(CACHE_KEY_PREFIX, profile);
+    activeDeleteQueueKey = accountStorageKey(DELETE_QUEUE_KEY_PREFIX, profile);
+    deleteQueue = readLocalJSON(activeDeleteQueueKey, []);
+    if (!Array.isArray(deleteQueue)) deleteQueue = [];
+    deleteQueue = deleteQueue.slice(-500);
+
+    if (isOwnerAccount(profile) && profile.role === 'admin') {
+      const accountSnapshot = readLocalJSON(activeCacheKey, null);
+      const legacySnapshot = accountSnapshot ? null : readLocalJSON(LEGACY_SNAPSHOT_KEY, null);
+      oldSnapshot = accountSnapshot || legacySnapshot;
+      oldSnapshotSourceKey = accountSnapshot ? activeCacheKey : (legacySnapshot ? LEGACY_SNAPSHOT_KEY : null);
+    } else {
+      // Other roles never inspect the former shared owner snapshot or recovery archive.
+      oldSnapshot = null;
+      oldSnapshotSourceKey = null;
+    }
+  }
+  function clearRuntimeAccountData() {
+    oldSnapshot = null;
+    oldSnapshotSourceKey = null;
+    activeCacheKey = null;
+    activeDeleteQueueKey = null;
+    activeProfileScope = null;
+    deleteQueue = [];
+    if (typeof db !== 'undefined') db = defaults();
+  }
+  function persistDeleteQueue() {
+    if (!activeDeleteQueueKey) return;
+    try { localStorage.setItem(activeDeleteQueueKey, JSON.stringify(deleteQueue.slice(-500))); }
+    catch(error) { console.warn('Air Logistic pending delete queue:',error); }
+  }
 
   if (!window.supabase || !window.supabase.createClient) {
     document.body.classList.add('auth-locked');
@@ -41,15 +89,6 @@
   window.currentProfile = null;
   let activeAuthUser = null;
   let syncTimer = null, realtimeChannel = null, syncBusy = false, syncPending = false;
-  const DELETE_QUEUE_KEY = 'air_logistic_cloud_delete_queue_v1';
-  const deleteQueue = (() => {
-    try { const q=JSON.parse(localStorage.getItem(DELETE_QUEUE_KEY)||'[]'); return Array.isArray(q)?q.slice(-500):[]; }
-    catch(_) { return []; }
-  })();
-  function persistDeleteQueue() {
-    try { localStorage.setItem(DELETE_QUEUE_KEY,JSON.stringify(deleteQueue.slice(-500))); }
-    catch(error) { console.warn('Air Logistic pending delete queue:',error); }
-  }
   let pendingAirPushEvents = [];
   let pendingAirPushBatch = null;
 
@@ -179,6 +218,8 @@
     $('secureSignOut')?.addEventListener('click',async () => {
       await client.auth.signOut({scope:'local'});
       window.currentProfile = null; activeAuthUser = null;
+      clearRuntimeAccountData();
+      if (typeof render === 'function') render();
       const backupAdminOnly = $('backupAdminOnly'); if (backupAdminOnly) backupAdminOnly.style.display = 'none'; const backupApprovalPanel = $('backupApprovalPanel'); if (backupApprovalPanel) backupApprovalPanel.style.display = 'none';
       const identityPanel = document.getElementById('airIdentityPanel');
       const identityLauncher = document.getElementById('airIdentityLauncher');
@@ -208,8 +249,10 @@
     const activityNav = document.querySelector('#nav button[data-page="activityLog"]');
     if (activityNav) activityNav.style.display = ['admin','manager'].includes(profile.role) ? '' : 'none';
     const financeAllowed = ['admin','manager'].includes(profile.role);
-    document.querySelectorAll('#nav button[data-page="portalFinance"],#nav button[data-portal-nav="portalFinance"],#airMobileBottomNav button[data-mobile-page="portalFinance"]').forEach(button => {
-      button.style.display = financeAllowed ? '' : 'none';
+    const financePages = new Set(['portalFinance','finance','financeLedger','settlements']);
+    document.querySelectorAll('#nav button[data-page],#airLegacyNavHooks button[data-page],#airMobileBottomNav button[data-mobile-page]').forEach(button => {
+      const page = button.dataset.page || button.dataset.mobilePage;
+      if (financePages.has(page)) button.style.display = financeAllowed ? '' : 'none';
     });
     const savedDocsNav = document.querySelector('#nav button[data-page="savedDocuments"]');
     if (savedDocsNav) {
@@ -435,7 +478,7 @@
         if (!localStorage.getItem('air_logistic_recovery_v1')) {
           localStorage.setItem('air_logistic_recovery_v1', JSON.stringify({
             savedAt: new Date().toISOString(),
-            sourceKey: 'air_logistic_full_v1',
+            sourceKey: oldSnapshotSourceKey || LEGACY_SNAPSHOT_KEY,
             data: oldSnapshot
           }));
         }
@@ -452,7 +495,7 @@
       }
       if (oldSnapshot.policies && typeof oldSnapshot.policies === 'object') next.policies = {...oldSnapshot.policies};
       db = next;
-      await syncDBToCloud();
+      if (await syncDBToCloud()) oldSnapshot = null;
     } else {
       // Existing cloud rows remain authoritative for matching IDs. Add local-only rows
       // so offline-created records are not silently discarded during first reconciliation.
@@ -480,7 +523,12 @@
       db = next;
       // Re-upsert the reconciled set. The recovery archive is intentionally retained;
       // it is never deleted merely because the cloud contains one or more records.
-      if (profile.role === 'admin' && oldSnapshot) await syncDBToCloud();
+      if (profile.role === 'admin' && oldSnapshot && await syncDBToCloud()) oldSnapshot = null;
+    }
+    // Save only to the active account/role partition; never rewrite the legacy shared key.
+    if (activeCacheKey) {
+      try { localStorage.setItem(activeCacheKey, JSON.stringify(db)); }
+      catch (error) { console.warn('Air Logistic account cache:', error); }
     }
     if (typeof render === 'function') render();
   }
@@ -496,24 +544,31 @@
     syncTimer = setTimeout(syncDBToCloud,250);
   });
 
-  window.save = function() {
-    // Keep a local recovery snapshot before attempting cloud sync.
-    try {
-      localStorage.setItem('air_logistic_full_v1', JSON.stringify(db));
-    } catch (error) {
-      console.warn('Air Logistic local recovery snapshot:', error);
-      if (typeof toast === 'function') toast('تعذر حفظ نسخة محلية؛ تحقق من مساحة الهاتف.');
+  window.airLogisticSave = function() {
+    const profile = window.currentProfile;
+    // Persist only to the authenticated user's own role-specific cache.
+    if (profile?.active && activeCacheKey) {
+      try { localStorage.setItem(activeCacheKey, JSON.stringify(db)); }
+      catch (error) {
+        console.warn('Air Logistic account cache:', error);
+        if (typeof toast === 'function') toast('تعذر حفظ نسخة محلية؛ تحقق من مساحة الهاتف.');
+      }
     }
     if (typeof render === 'function') render();
-    if (!window.currentProfile?.active) return;
+    if (!profile?.active || !activeCacheKey) return false;
     if (!pendingAirPushEvents.length) window.queueAirPushEvent('تحديث بيانات النظام');
     clearTimeout(syncTimer);
     syncTimer = setTimeout(syncDBToCloud,350);
+    return true;
   };
+  // Keep legacy inline handlers on the same account-scoped save path.
+  window.save = window.airLogisticSave;
 
   window.queueAirLogisticCloudDelete = function(collection,record_id) {
+    if (!window.currentProfile?.active || !['admin','manager'].includes(window.currentProfile.role)) return false;
     deleteQueue.push({collection,record_id:String(record_id)});
     persistDeleteQueue();
+    return true;
   };
   window.deleteShip = function(id) {
     if (!['admin','manager'].includes(window.currentProfile?.role)) return alert('حذف الشحنات متاح لمدير النظام أو المدير فقط.');
@@ -1464,17 +1519,34 @@
   async function activateSession(session, options = {}) {
     const loginEvent = options?.loginEvent === true;
     if (!session || !session.user) {
-      window.currentProfile = null; activeAuthUser = null; lockApp(); return;
+      window.currentProfile = null; activeAuthUser = null;
+      clearRuntimeAccountData();
+      if (typeof render === 'function') render();
+      lockApp(); return;
     }
     try {
       const profile = await readProfile(session.user);
       if (!profile.active) {
         window.currentProfile = profile;
+        clearRuntimeAccountData();
         lockApp();
         say('تم التحقق من بريدك. طلب الحساب ينتظر موافقة مدير النظام؛ لن تظهر لك أي شحنات قبل الاعتماد.');
         return;
       }
       window.currentProfile = profile;
+      const profileScope = [profile.user_id, profile.workspace_id, profile.role].join(':');
+      if (activeProfileScope !== profileScope) {
+        // Clear any previous account's in-memory records before reading this account's cache.
+        db = defaults();
+        oldSnapshot = null;
+        oldSnapshotSourceKey = null;
+        deleteQueue = [];
+        activeCacheKey = null;
+        activeDeleteQueueKey = null;
+        activeProfileScope = profileScope;
+        activateLocalScope(profile);
+        if (typeof render === 'function') render();
+      }
       activeAuthUser = {id:session.user.id,username:session.user.email,fullName:profile.full_name,role:roleName(profile.role)};
       await loadCloudData();
       setAuthBar(profile,session.user.email);
