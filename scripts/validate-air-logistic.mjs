@@ -9,6 +9,7 @@ const html = read('../index.html');
 const sw = read('../sw.js');
 const diagnostics = read('../diagnostics.js');
 const diagnosticsMigration = read('../supabase/migrations/20261110051139_owner_only_app_diagnostics.sql');
+const deliveryManagerScope = read('../supabase/pending-migrations/20261213090000_delivery_manager_role_scope.sql');
 const auditMigration = read('../supabase/migrations/20261109051126_central_append_only_air_logistic_activity_audit.sql');
 const pushFunction = read('../supabase/functions/air-logistic-push/index.ts');
 
@@ -113,6 +114,41 @@ assert.ok(financialSummaryFunction.includes('.order("created_at", { ascending: t
 assert.ok(financialSummaryFunction.includes(".range(FINANCIAL_MAX_RECORDS, FINANCIAL_MAX_RECORDS)") && financialSummaryFunction.includes("FINANCIAL_RECORD_LIMIT_REACHED"), "financial summary must reject an over-cap dataset instead of returning partial totals");
 assert.ok(!financialSummaryFunction.includes(".limit(20000)") && financialSummaryFunction.includes("recordsRead: rows.length") && financialSummaryFunction.includes("complete: true"), "financial coverage must no longer silently stop at 20,000 rows and must disclose completeness");
 assert.ok(financialSummaryFunction.includes("parsed.hostname.endsWith(\".abo-rizq-owner-console.pages.dev\")") && financialSummaryFunction.includes("if (!isAllowedOrigin(origin))"), "the owner-only financial endpoint must allow HTTPS Cloudflare preview origins for validated preview builds");
+
+assert.ok(deliveryManagerScope.includes("collection in ('shipments','customers','drivers','transfers')"), 'delivery managers must be scoped to approved operational collections');
+assert.ok(deliveryManagerScope.includes("(select private.my_role()) = 'courier'"), 'courier-specific row scope must remain intact');
+assert.ok(deliveryManagerScope.includes('Delete remains restricted to admin/manager'), 'delivery managers must not gain delete access');
+assert.ok(auth.includes('employeeCollections'), 'delivery-manager sync must exclude finance and policy collections');
+assert.ok(auth.includes("profile.role === 'employee' && !employeeCollections.has(collection)"), 'delivery-manager cloud sync must enforce the operational allowlist');
+const realtimeStart = auth.indexOf('function subscribeRealtime()');
+const realtimeEnd = auth.indexOf('Private identity-document center', realtimeStart);
+const realtimeSource = auth.slice(realtimeStart, realtimeEnd);
+assert.ok(realtimeSource.includes("profile.role === 'employee' && !employeeCollections.has(row.collection)"), 'realtime updates must not hydrate non-operational data for delivery managers');
+assert.ok(realtimeSource.includes("String((row.data || {}).courier_user_id || '') !== String(profile.user_id)"), 'realtime shipment updates must be assigned to the active courier');
+
+assert.ok(auth.includes("const financeAllowed = ['admin','manager'].includes(profile.role)"), 'finance navigation must be hidden from delivery managers');
+assert.ok(dispatch.includes("['admin','manager','employee'].includes(profile.role)"), 'delivery managers must be allowed to assign shipments');
+assert.ok(html.includes("['portalFinance','finance','financeLedger','settlements'].includes(page)"), 'direct finance navigation must be blocked for delivery managers');
+
+assert.ok(auth.includes('CACHE_KEY_PREFIX') && auth.includes('DELETE_QUEUE_KEY_PREFIX'), 'local caches and pending delete queues must be partitioned by account and role');
+assert.ok(auth.includes('function activateLocalScope(profile)'), 'account-scoped local state must be loaded only after profile verification');
+assert.ok(auth.includes("LEGACY_SNAPSHOT_KEY = 'air_logistic_full_v1'"), 'the former shared owner snapshot must remain available for verified owner migration only');
+assert.ok(auth.includes("if (isOwnerAccount(profile) && profile.role === 'admin')"), 'only the verified owner may read the legacy shared snapshot');
+assert.ok(!auth.includes("localStorage.setItem('air_logistic_full_v1'"), 'no account may write to the former shared cache key');
+assert.ok(auth.includes('if (!activeDeleteQueueKey) return;'), 'pending deletion queues must never be persisted without an authenticated account scope');
+assert.ok(auth.includes('clearRuntimeAccountData()'), 'sign-out and account changes must clear the in-memory dataset');
+assert.ok(auth.includes('activeProfileScope !== profileScope'), 'account and role switches must reinitialize the active data scope');
+assert.ok(html.includes("function loadDB(){return{shipments:[]"), 'the application must not hydrate the legacy shared cache before authentication');
+assert.ok(html.includes("window.currentProfile?.role==='employee'&&['portalFinance','finance','financeLedger','settlements'].includes(page)"), 'capture-phase navigation guard must block every employee finance route');
+assert.ok(html.includes("function save(){if(typeof window.airLogisticSave==='function')return window.airLogisticSave();render()}"), 'all application saves must delegate to the account-scoped persistence path');
+
+const courierResolverStart = auth.indexOf('window.resolveAirCourierUserId');
+const courierResolverEnd = auth.indexOf('async function renderAirOwnerGraceRequests', courierResolverStart);
+const courierResolver = auth.slice(courierResolverStart, courierResolverEnd);
+assert.ok(courierResolver.includes("client.rpc('air_resolve_delivery_courier'") && !courierResolver.includes("client.from('profiles')"), 'delivery managers must resolve courier IDs through a narrow RPC, not broad profile reads');
+assert.ok(deliveryManagerScope.includes('create or replace function public.air_resolve_delivery_courier'), 'staged permission migration must include the courier-resolution RPC');
+assert.ok(deliveryManagerScope.includes('security definer') && deliveryManagerScope.includes("actor.role in ('admin','manager','employee')"), 'courier-resolution RPC must enforce authenticated active operational roles');
+assert.ok(deliveryManagerScope.includes('revoke all on function public.air_resolve_delivery_courier(text) from public, anon'), 'courier-resolution RPC must not be executable by anonymous users');
 
 console.log('Air Logistic validation passed.');
 console.log('Validated auth.js, sw.js, and ' + inlineScripts.length + ' inline application scripts.');
