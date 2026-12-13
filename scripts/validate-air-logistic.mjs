@@ -9,6 +9,7 @@ const html = read('../index.html');
 const sw = read('../sw.js');
 const diagnostics = read('../diagnostics.js');
 const diagnosticsMigration = read('../supabase/migrations/20261110051139_owner_only_app_diagnostics.sql');
+const deliveryManagerScope = read('../supabase/pending-migrations/20261213090000_delivery_manager_role_scope.sql');
 const auditMigration = read('../supabase/migrations/20261109051126_central_append_only_air_logistic_activity_audit.sql');
 const pushFunction = read('../supabase/functions/air-logistic-push/index.ts');
 
@@ -113,6 +114,15 @@ assert.ok(financialSummaryFunction.includes('.order("created_at", { ascending: t
 assert.ok(financialSummaryFunction.includes(".range(FINANCIAL_MAX_RECORDS, FINANCIAL_MAX_RECORDS)") && financialSummaryFunction.includes("FINANCIAL_RECORD_LIMIT_REACHED"), "financial summary must reject an over-cap dataset instead of returning partial totals");
 assert.ok(!financialSummaryFunction.includes(".limit(20000)") && financialSummaryFunction.includes("recordsRead: rows.length") && financialSummaryFunction.includes("complete: true"), "financial coverage must no longer silently stop at 20,000 rows and must disclose completeness");
 assert.ok(financialSummaryFunction.includes("parsed.hostname.endsWith(\".abo-rizq-owner-console.pages.dev\")") && financialSummaryFunction.includes("if (!isAllowedOrigin(origin))"), "the owner-only financial endpoint must allow HTTPS Cloudflare preview origins for validated preview builds");
+
+assert.ok(deliveryManagerScope.includes("collection in ('shipments','customers','drivers','transfers')"), 'delivery managers must be scoped to approved operational collections');
+assert.ok(deliveryManagerScope.includes("(select private.my_role()) = 'courier'"), 'courier-specific row scope must remain intact');
+assert.ok(deliveryManagerScope.includes('Delete remains restricted to admin/manager'), 'delivery managers must not gain delete access');
+assert.ok(auth.includes('employeeCollections'), 'delivery-manager sync must exclude finance and policy collections');
+assert.ok(auth.includes("profile.role === 'employee' && !employeeCollections.has(collection)"), 'delivery-manager cloud sync must enforce the operational allowlist');
+assert.ok(auth.includes("const financeAllowed = ['admin','manager'].includes(profile.role)"), 'finance navigation must be hidden from delivery managers');
+assert.ok(dispatch.includes("['admin','manager','employee'].includes(profile.role)"), 'delivery managers must be allowed to assign shipments');
+assert.ok(html.includes("['portalFinance','finance','financeLedger','settlements'].includes(page)"), 'direct finance navigation must be blocked for delivery managers');
 
 console.log('Air Logistic validation passed.');
 console.log('Validated auth.js, sw.js, and ' + inlineScripts.length + ' inline application scripts.');
