@@ -23,3 +23,5 @@ jobs:
           node-version: 22
       - name: Validate application syntax and safety invariants
         run: node scripts/validate-air-logistic.mjs
+
+# Keep validation tied to the latest account-scoping and realtime guards.
