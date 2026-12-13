@@ -590,15 +590,14 @@
       throw new Error('تعيين الشحنة لحساب مندوب يتطلب صلاحية تشغيلية معتمدة.');
     }
     if (!name) throw new Error('اختر اسم المندوب أولًا.');
-    const result = await client.from('profiles').select('user_id')
-      .eq('workspace_id',profile.workspace_id)
-      .eq('full_name',name).eq('role','courier').eq('active',true)
-      .maybeSingle();
+    // Employee profiles are intentionally not list-readable through RLS.
+    // A narrow SECURITY DEFINER RPC returns only the matching courier UUID.
+    const result = await client.rpc('air_resolve_delivery_courier', {courier_full_name:name});
     if (result.error) throw result.error;
-    if (!result.data?.user_id) {
+    if (!result.data) {
       throw new Error('لا يوجد حساب مندوب نشط مطابق لهذا الاسم. تأكد من تسجيل حساب المندوب وتفعيله.');
     }
-    return result.data.user_id;
+    return result.data;
   };
 
   async function renderAirOwnerGraceRequests() {
