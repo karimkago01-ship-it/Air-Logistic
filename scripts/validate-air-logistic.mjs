@@ -120,6 +120,12 @@ assert.ok(deliveryManagerScope.includes("(select private.my_role()) = 'courier'"
 assert.ok(deliveryManagerScope.includes('Delete remains restricted to admin/manager'), 'delivery managers must not gain delete access');
 assert.ok(auth.includes('employeeCollections'), 'delivery-manager sync must exclude finance and policy collections');
 assert.ok(auth.includes("profile.role === 'employee' && !employeeCollections.has(collection)"), 'delivery-manager cloud sync must enforce the operational allowlist');
+const realtimeStart = auth.indexOf('function subscribeRealtime()');
+const realtimeEnd = auth.indexOf('Private identity-document center', realtimeStart);
+const realtimeSource = auth.slice(realtimeStart, realtimeEnd);
+assert.ok(realtimeSource.includes("profile.role === 'employee' && !employeeCollections.has(row.collection)"), 'realtime updates must not hydrate non-operational data for delivery managers');
+assert.ok(realtimeSource.includes("String((row.data || {}).courier_user_id || '') !== String(profile.user_id)"), 'realtime shipment updates must be assigned to the active courier');
+
 assert.ok(auth.includes("const financeAllowed = ['admin','manager'].includes(profile.role)"), 'finance navigation must be hidden from delivery managers');
 assert.ok(dispatch.includes("['admin','manager','employee'].includes(profile.role)"), 'delivery managers must be allowed to assign shipments');
 assert.ok(html.includes("['portalFinance','finance','financeLedger','settlements'].includes(page)"), 'direct finance navigation must be blocked for delivery managers');
