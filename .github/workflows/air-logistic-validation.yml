@@ -1,10 +1,11 @@
 name: Air Logistic validation
 
 on:
+  # Validate stacked repair branches too, not only PRs targeting main.
   push:
-    branches: [main]
+    branches: ['**']
   pull_request:
-    branches: [main]
+    branches: ['**']
   workflow_dispatch:
 
 permissions:
