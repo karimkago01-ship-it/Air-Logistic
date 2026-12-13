@@ -146,7 +146,7 @@ function updateSelectedCount(){const el=document.getElementById('dispatchSelecti
 window.renderDispatchPortal=function(){
  const panel=document.getElementById('airDispatchPanel'),picker=document.getElementById('dispatchCourier');
  if(!panel||!picker)return;
- const profile=window.currentProfile,allowed=!!profile?.active&&['admin','manager'].includes(profile.role);
+ const profile=window.currentProfile,allowed=!!profile?.active&&['admin','manager','employee'].includes(profile.role);
  panel.style.display=allowed?'':'none';if(!allowed)return;
  const previous=picker.value,drivers=(db.drivers||[]).filter(d=>d.status!=='غير نشط');
  picker.innerHTML='<option value="">اختر المندوب</option>'+drivers.map(d=>'<option value="'+escHtml(d.name)+'">'+escHtml(d.name)+'</option>').join('');
@@ -187,7 +187,7 @@ document.getElementById('dispatchCourier')?.addEventListener('change',()=>window
 
 document.getElementById('dispatchSubmit')?.addEventListener('click',async()=>{
  const profile=window.currentProfile;
- if(!profile?.active||!['admin','manager'].includes(profile.role))return alert('صرف الشحنات متاح للمدير ومدير النظام فقط.');
+ if(!profile?.active||!['admin','manager','employee'].includes(profile.role))return alert('صرف الشحنات متاح للمدير ومدير النظام فقط.');
  const target=document.getElementById('dispatchCourier')?.value||'';
  const reason=(document.getElementById('dispatchReason')?.value||'').trim();
  if(!target)return alert('اختر مندوب التوصيل أولاً.');
