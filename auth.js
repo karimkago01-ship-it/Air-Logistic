@@ -21,6 +21,8 @@
     agents:[],priceRules:[],ledger:[]
   });
   const keys = ['shipments','customers','drivers','vehicles','expenses','transfers','audit','imports','settlements','remits','roles','agents','priceRules','ledger'];
+  // Delivery managers may synchronize operational records only.
+  const employeeCollections = new Set(['shipments','customers','drivers','transfers']);
   const oldSnapshot = (() => {
     try { return JSON.parse(localStorage.getItem('air_logistic_full_v1') || 'null'); }
     catch (_) { return null; }
@@ -205,6 +207,10 @@
     if (rolesNav) rolesNav.style.display = isOwnerAccount(profile) ? '' : 'none';
     const activityNav = document.querySelector('#nav button[data-page="activityLog"]');
     if (activityNav) activityNav.style.display = ['admin','manager'].includes(profile.role) ? '' : 'none';
+    const financeAllowed = ['admin','manager'].includes(profile.role);
+    document.querySelectorAll('#nav button[data-page="portalFinance"],#nav button[data-portal-nav="portalFinance"],#airMobileBottomNav button[data-mobile-page="portalFinance"]').forEach(button => {
+      button.style.display = financeAllowed ? '' : 'none';
+    });
     const savedDocsNav = document.querySelector('#nav button[data-page="savedDocuments"]');
     if (savedDocsNav) {
       const canViewAllIdentityDocs = profile.user_id === IDENTITY_GRACE_APPROVER_USER_ID && profile.role === 'admin';
@@ -336,6 +342,7 @@
       for (const collection of keys) {
         if (collection === 'roles' && !isOwnerAccount(profile)) continue;
         if (profile.role === 'courier' && collection !== 'shipments') continue;
+        if (profile.role === 'employee' && !employeeCollections.has(collection)) continue;
         const items = Array.isArray(db[collection]) ? db[collection] : [];
         const rows = [];
         for (const item of items) {
@@ -414,8 +421,9 @@
     if (result.error) throw result.error;
     const next = defaults();
     for (const row of (result.data || [])) {
-      if (row.collection === 'policies') { next.policies = row.data || {}; continue; }
+      if (row.collection === 'policies') { if (isOwnerAccount(profile)) next.policies = row.data || {}; continue; }
       if (!keys.includes(row.collection)) continue;
+      if (profile.role === 'employee' && !employeeCollections.has(row.collection)) continue;
       const item = row.data || {};
       if (row.collection !== 'shipments') item._cloudId = item._cloudId || row.record_id;
       item._createdBy = item._createdBy || row.created_by || null;
@@ -523,8 +531,8 @@
   window.resolveAirCourierUserId = async function(fullName) {
     const profile = window.currentProfile;
     const name = String(fullName || '').trim();
-    if (!profile?.active || !['admin','manager'].includes(profile.role)) {
-      throw new Error('تعيين الشحنة لحساب مندوب يتطلب صلاحية المدير أو مدير النظام.');
+    if (!profile?.active || !['admin','manager','employee'].includes(profile.role)) {
+      throw new Error('تعيين الشحنة لحساب مندوب يتطلب صلاحية تشغيلية معتمدة.');
     }
     if (!name) throw new Error('اختر اسم المندوب أولًا.');
     const result = await client.from('profiles').select('user_id')
