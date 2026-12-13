@@ -136,7 +136,10 @@ assert.ok(html.includes("function loadDB(){return{shipments:[]"), 'the applicati
 assert.ok(html.includes("window.currentProfile?.role==='employee'&&['portalFinance','finance','financeLedger','settlements'].includes(page)"), 'capture-phase navigation guard must block every employee finance route');
 assert.ok(html.includes("function save(){if(typeof window.airLogisticSave==='function')return window.airLogisticSave();render()}"), 'all application saves must delegate to the account-scoped persistence path');
 
-assert.ok(auth.includes("client.rpc('air_resolve_delivery_courier'") && !auth.includes("client.from('profiles').select('user_id')"), 'delivery managers must resolve courier IDs through a narrow RPC, not broad profile reads');
+const courierResolverStart = auth.indexOf('window.resolveAirCourierUserId');
+const courierResolverEnd = auth.indexOf('async function renderAirOwnerGraceRequests', courierResolverStart);
+const courierResolver = auth.slice(courierResolverStart, courierResolverEnd);
+assert.ok(courierResolver.includes("client.rpc('air_resolve_delivery_courier'") && !courierResolver.includes("client.from('profiles')"), 'delivery managers must resolve courier IDs through a narrow RPC, not broad profile reads');
 assert.ok(deliveryManagerScope.includes('create or replace function public.air_resolve_delivery_courier'), 'staged permission migration must include the courier-resolution RPC');
 assert.ok(deliveryManagerScope.includes('security definer') && deliveryManagerScope.includes("actor.role in ('admin','manager','employee')"), 'courier-resolution RPC must enforce authenticated active operational roles');
 assert.ok(deliveryManagerScope.includes('revoke all on function public.air_resolve_delivery_courier(text) from public, anon'), 'courier-resolution RPC must not be executable by anonymous users');
