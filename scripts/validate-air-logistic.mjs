@@ -124,6 +124,18 @@ assert.ok(auth.includes("const financeAllowed = ['admin','manager'].includes(pro
 assert.ok(dispatch.includes("['admin','manager','employee'].includes(profile.role)"), 'delivery managers must be allowed to assign shipments');
 assert.ok(html.includes("['portalFinance','finance','financeLedger','settlements'].includes(page)"), 'direct finance navigation must be blocked for delivery managers');
 
+assert.ok(auth.includes('CACHE_KEY_PREFIX') && auth.includes('DELETE_QUEUE_KEY_PREFIX'), 'local caches and pending delete queues must be partitioned by account and role');
+assert.ok(auth.includes('function activateLocalScope(profile)'), 'account-scoped local state must be loaded only after profile verification');
+assert.ok(auth.includes("LEGACY_SNAPSHOT_KEY = 'air_logistic_full_v1'"), 'the former shared owner snapshot must remain available for verified owner migration only');
+assert.ok(auth.includes("if (isOwnerAccount(profile) && profile.role === 'admin')"), 'only the verified owner may read the legacy shared snapshot');
+assert.ok(!auth.includes("localStorage.setItem('air_logistic_full_v1'"), 'no account may write to the former shared cache key');
+assert.ok(auth.includes('if (!activeDeleteQueueKey) return;'), 'pending deletion queues must never be persisted without an authenticated account scope');
+assert.ok(auth.includes('clearRuntimeAccountData()'), 'sign-out and account changes must clear the in-memory dataset');
+assert.ok(auth.includes('activeProfileScope !== profileScope'), 'account and role switches must reinitialize the active data scope');
+assert.ok(html.includes("function loadDB(){return{shipments:[]"), 'the application must not hydrate the legacy shared cache before authentication');
+assert.ok(html.includes("window.currentProfile?.role==='employee'&&['portalFinance','finance','financeLedger','settlements'].includes(page)"), 'capture-phase navigation guard must block every employee finance route');
+assert.ok(html.includes("function save(){if(typeof window.airLogisticSave==='function')return window.airLogisticSave();render()}"), 'all application saves must delegate to the account-scoped persistence path');
+
 console.log('Air Logistic validation passed.');
 console.log('Validated auth.js, sw.js, and ' + inlineScripts.length + ' inline application scripts.');
 
