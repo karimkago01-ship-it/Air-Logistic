@@ -1292,6 +1292,14 @@
           return;
         }
         if (!keys.includes(row.collection)) return;
+        const profile = window.currentProfile;
+        if (!profile?.active) return;
+        // Realtime payloads must obey the same collection and row scope as cloud hydration.
+        if (profile.role === 'employee' && !employeeCollections.has(row.collection)) return;
+        if (profile.role === 'courier' && (
+          row.collection !== 'shipments' ||
+          String((row.data || {}).courier_user_id || '') !== String(profile.user_id)
+        )) return;
         const collection = row.collection;
         if (!Array.isArray(db[collection])) db[collection] = [];
         const idx = db[collection].findIndex(x => collection === 'shipments'
